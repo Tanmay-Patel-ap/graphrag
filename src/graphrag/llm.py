@@ -32,6 +32,19 @@ class CachedLLM:
         self.log_path = Path(log_path) if log_path else None
         self.stats = {"calls": 0, "hits": 0, "tok_in": 0, "tok_out": 0}
 
+    @classmethod
+    def from_config(cls, cfg: Any, log_path: str | Path | None = None) -> "CachedLLM":
+        c = cfg.llm
+        return cls(
+            c.base_url,
+            c.api_key,
+            c.model,
+            c.cache_dir,
+            temperature=c.temperature,
+            max_tokens=c.max_tokens,
+            log_path=log_path,
+        )
+
     def _key(self, messages: list[dict[str, str]], extra: dict[str, Any]) -> str:
         blob = json.dumps(
             {

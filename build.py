@@ -19,7 +19,7 @@ def main() -> None:
         venv.create(VENV, with_pip=True)
     _run("-m", "pip", "install", "-q", "-r", "requirements.txt", "-e", ".[dev]")
     _run("-m", "pytest", "-q")
-    _run("-m", "ruff", "check", "src", "tests", "build.py", "run.py")
+    _run("-m", "ruff", "check", "src", "tests", "scripts", "build.py", "run.py")
     print("Build succeeded.")
 
 
