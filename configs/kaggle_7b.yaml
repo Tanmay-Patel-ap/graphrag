@@ -1,0 +1,8 @@
+llm:
+  base_url: http://localhost:8000/v1
+  api_key: EMPTY
+  model: Qwen/Qwen2.5-7B-Instruct-AWQ
+  concurrency: 8
+
+query:
+  map_concurrency: 8

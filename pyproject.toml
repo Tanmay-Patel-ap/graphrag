@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "graphrag"
+version = "0.1.0"
+description = "Lean from-scratch GraphRAG implementation for query-focused summarization"
+requires-python = ">=3.10"
+dynamic = ["dependencies"]
+
+[project.optional-dependencies]
+eval = [
+  "sentence-transformers>=3.0",
+  "faiss-cpu>=1.8",
+  "scikit-learn>=1.4",
+  "scipy>=1.12",
+  "statsmodels>=0.14",
+  "rouge-score>=0.1.2",
+]
+dev = ["pytest>=8.0", "ruff>=0.4", "black>=24.0"]
+graspologic = ["graspologic"]
+
+[project.scripts]
+graphrag = "graphrag.cli:app"
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.black]
+line-length = 100
