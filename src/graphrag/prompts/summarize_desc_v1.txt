@@ -1,0 +1,5 @@
+Combine these descriptions of "{name}" into one concise, coherent third-person description.
+Resolve contradictions and preserve all distinct facts without inventing anything.
+
+Descriptions:
+{descriptions}

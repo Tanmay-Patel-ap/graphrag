@@ -7,9 +7,10 @@ From-scratch reimplementation and evaluation of **GraphRAG** (Edge et al., arXiv
 - **Config & tokens:** YAML config overrides and `tiktoken` token counting.
 - **Cached LLM client:** OpenAI-compatible wrapper with SHA-256 disk cache, retries, and token logging.
 - **Ingest & chunk:** Loads `.txt`, `.md`, `.json`, and `.jsonl` files into overlapping token chunks (`Parquet`).
-- **Entity & relationship extraction:** Validated JSON/tuple extraction with gleaning rounds, name normalization, and dangling-edge filtering.
-- **Resumable checkpoints:** Batch-flushed extraction logs and error tracking so interrupted runs resume without duplicate LLM calls.
-- **CLI, scripts & tests:** `graphrag` CLI (`ingest`, `chunk`, `extract`), corpus prep scripts (`scripts/`), `pytest` suite, and `Dockerfile`.
+- **Entity & relationship extraction:** Validated JSON/tuple extraction with gleaning rounds, name normalization, dangling-edge filtering, and resumable checkpoints.
+- **Knowledge graph & clustering:** Entity/edge aggregation, LLM description summarization, GraphML export, and hierarchical Leiden communities across levels.
+- **Community reports:** Bottom-up degree-prioritized community summaries (`Parquet`) with token-budgeted sub-report substitution and fallback handling.
+- **CLI, scripts & tests:** `graphrag` CLI (`ingest`, `chunk`, `extract`, `graph`, `cluster`, `report`, `index`), corpus prep scripts (`scripts/`), `pytest` suite, and `Dockerfile`.
 
 ## Quickstart
 
@@ -21,9 +22,9 @@ python build.py
 
 **2. Add your data** *(optional — if `data/raw/` is empty, a built-in sample is created automatically):*
 
-- Drop files into `data/raw/` (nested folders supported). Supported formats: `.txt`, `.md`, `.json`, or `.jsonl` (JSON records should contain a `"text"` or `"body"` field, with optional `"doc_id"`, `"title"`, `"source"`).
+- Drop files into `data/raw/` (nested folders supported). Supported formats: `.txt`, `.md`, `.json`, or `.jsonl` (JSON records should contain a `"text"` or `"body"` field).
 
-**3. Run pipeline** *(auto-builds if needed and runs `ingest → chunk → extract` into `runs/demo/`):*
+**3. Run pipeline** *(auto-builds if needed and runs full indexing `ingest → chunk → extract → graph → cluster → report` into `runs/demo/`):*
 
 ```bash
 python run.py

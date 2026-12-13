@@ -33,9 +33,7 @@ def main() -> None:
         (raw_dir / "sample.txt").write_text(SAMPLE, encoding="utf-8")
 
     out_dir = ROOT / "runs" / "demo"
-    _cli("ingest", str(raw_dir), str(out_dir))
-    _cli("chunk", str(out_dir))
-    _cli("extract", str(out_dir))
+    _cli("index", str(raw_dir), str(out_dir))
 
 
 if __name__ == "__main__":

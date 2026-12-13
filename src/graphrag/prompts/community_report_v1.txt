@@ -1,0 +1,9 @@
+You are an analyst writing a structured report about a community of related entities.
+Use ONLY the data below. Rate community importance from 0.0 to 10.0.
+Support every finding with record IDs like [Data: Entities (1, 2); Relationships (3, +more)] (at most 5 IDs per reference).
+
+Return ONLY valid JSON:
+{{"title": "...", "summary": "...", "rating": 7.5, "rating_explanation": "...", "findings": [{{"summary": "...", "explanation": "..."}}]}}
+
+Data:
+{context}
