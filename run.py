@@ -34,6 +34,13 @@ def main() -> None:
 
     out_dir = ROOT / "runs" / "demo"
     _cli("index", str(raw_dir), str(out_dir))
+    _cli(
+        "query",
+        str(out_dir),
+        "What are the main themes and entities in this corpus?",
+        "--level",
+        "0",
+    )
 
 
 if __name__ == "__main__":

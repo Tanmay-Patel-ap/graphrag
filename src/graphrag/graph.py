@@ -1,4 +1,4 @@
-"""Knowledge graph aggregation and description summarization (Paper §3.1.3)."""
+"""Knowledge graph aggregation and description summarization."""
 
 import json
 from collections import Counter, defaultdict
@@ -9,25 +9,16 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 
-from graphrag.config import write_done
+from graphrag.config import load_prompt, write_done
 from graphrag.llm import CachedLLM
 
-_PROMPTS = Path(__file__).parent / "prompts"
+
+def _unique(items: list[str]) -> list[str]:
+    return list(dict.fromkeys(s for x in items if x and (s := x.strip())))
 
 
-def _unique_ordered(items: list[str]) -> list[str]:
-    seen, out = set(), []
-    for s in (x.strip() for x in items if x and x.strip()):
-        if s not in seen:
-            seen.add(s)
-            out.append(s)
-    return out
-
-
-def _summarize_descriptions(
-    jobs: list[tuple[str, list[str]]],
-    llm: CachedLLM | None,
-    cfg: SimpleNamespace,
+def _summarize(
+    jobs: list[tuple[str, list[str]]], llm: CachedLLM | None, cfg: SimpleNamespace
 ) -> dict[str, str]:
     cap = cfg.graph.max_descriptions_per_node
     single = {k: v[0] if v else "" for k, v in jobs if len(v) <= 1 or llm is None}
@@ -35,9 +26,7 @@ def _summarize_descriptions(
     if not multi or llm is None:
         return {**single, **{k: " ".join(v) for k, v in multi}}
 
-    tmpl = (_PROMPTS / f"summarize_desc_{cfg.extraction.prompt_version}.txt").read_text(
-        encoding="utf-8"
-    )
+    tmpl = load_prompt(f"summarize_desc_{cfg.extraction.prompt_version}.txt")
     prompts = [
         (
             [{"role": "user", "content": tmpl.format(name=k, descriptions="\n- ".join([""] + v))}],
@@ -55,17 +44,13 @@ def build_graph(
     raw_e = pd.read_parquet(run_dir / "raw_entities.parquet")
     raw_r = pd.read_parquet(run_dir / "raw_relationships.parquet")
 
-    e_desc: dict[str, list[str]] = defaultdict(list)
-    e_type: dict[str, Counter] = defaultdict(Counter)
-    e_chunks: dict[str, set[str]] = defaultdict(set)
+    e_desc, e_type, e_chunks = defaultdict(list), defaultdict(Counter), defaultdict(set)
     for r in raw_e.itertuples(index=False):
         e_desc[r.name].append(r.description)
         e_type[r.name][r.type] += 1
         e_chunks[r.name].add(r.chunk_id)
 
-    edge_desc: dict[tuple[str, str], list[str]] = defaultdict(list)
-    edge_str: dict[tuple[str, str], list[int]] = defaultdict(list)
-    edge_chunks: dict[tuple[str, str], set[str]] = defaultdict(set)
+    edge_desc, edge_str, edge_chunks = defaultdict(list), defaultdict(list), defaultdict(set)
     for r in raw_r.itertuples(index=False):
         a, b = sorted((r.source, r.target))
         if a == b or a not in e_desc or b not in e_desc:
@@ -74,28 +59,28 @@ def build_graph(
         edge_str[(a, b)].append(int(r.strength))
         edge_chunks[(a, b)].add(r.chunk_id)
 
-    node_jobs = [(n, _unique_ordered(ds)) for n, ds in sorted(e_desc.items())]
-    edge_jobs = [(f"{u} -- {v}", _unique_ordered(ds)) for (u, v), ds in sorted(edge_desc.items())]
-    node_summaries = _summarize_descriptions(node_jobs, llm, cfg)
-    edge_summaries = _summarize_descriptions(edge_jobs, llm, cfg)
+    node_text = _summarize([(n, _unique(ds)) for n, ds in sorted(e_desc.items())], llm, cfg)
+    edge_text = _summarize(
+        [(f"{u} -- {v}", _unique(ds)) for (u, v), ds in sorted(edge_desc.items())], llm, cfg
+    )
 
     G = nx.Graph()
     for n in sorted(e_desc):
         G.add_node(
             n,
             type=e_type[n].most_common(1)[0][0],
-            description=node_summaries[n],
+            description=node_text[n],
             chunks=sorted(e_chunks[n]),
         )
     for u, v in sorted(edge_desc):
-        strengths = edge_str[(u, v)]
-        w = len(strengths) if cfg.graph.edge_weight == "count" else sum(strengths)
+        s = edge_str[(u, v)]
+        w = len(s) if cfg.graph.edge_weight == "count" else sum(s)
         G.add_edge(
             u,
             v,
             weight=float(w),
-            description=edge_summaries[f"{u} -- {v}"],
-            mean_strength=sum(strengths) / len(strengths),
+            description=edge_text[f"{u} -- {v}"],
+            mean_strength=sum(s) / len(s),
             chunks=sorted(edge_chunks[(u, v)]),
         )
 
@@ -103,12 +88,12 @@ def build_graph(
         {
             "entity_id": i,
             "name": n,
-            "type": G.nodes[n]["type"],
-            "description": G.nodes[n]["description"],
+            "type": d["type"],
+            "description": d["description"],
             "degree": G.degree(n),
-            "chunk_ids": G.nodes[n]["chunks"],
+            "chunk_ids": d["chunks"],
         }
-        for i, n in enumerate(G.nodes())
+        for i, (n, d) in enumerate(G.nodes(data=True))
     ]
     rel_rows = [
         {

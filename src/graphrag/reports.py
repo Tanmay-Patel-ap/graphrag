@@ -1,7 +1,6 @@
-"""Bottom-up community report generation (Paper §3.1.5)."""
+"""Bottom-up community report generation and provenance inspection."""
 
 import json
-import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -10,11 +9,21 @@ from types import SimpleNamespace
 import pandas as pd
 from pydantic import BaseModel, Field, ValidationError
 
-from graphrag.config import write_done
-from graphrag.llm import CachedLLM
+from graphrag.config import load_jsonl, load_prompt, write_done
+from graphrag.llm import CachedLLM, strip_fences
 from graphrag.tokens import n_tokens
 
-_PROMPTS = Path(__file__).parent / "prompts"
+_COLS = [
+    "community_id",
+    "level",
+    "title",
+    "summary",
+    "rating",
+    "findings_json",
+    "text",
+    "n_tokens",
+    "fallback",
+]
 
 
 class Finding(BaseModel):
@@ -30,54 +39,47 @@ class CommunityReport(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
 
 
-def _strip_fences(text: str) -> str:
-    s = text.strip()
-    if s.startswith("```"):
-        s = re.sub(r"^```[a-zA-Z]*\n?", "", s)
-        s = re.sub(r"\n?```$", "", s.strip())
-    return s.strip()
-
-
 def render_report(rep: CommunityReport) -> str:
     lines = [f"# {rep.title}", rep.summary, "## Findings"]
     lines.extend(f"- {f.summary}: {f.explanation}" for f in rep.findings)
     return "\n".join(lines)
 
 
+def _table(title: str, header: str, lines: list[str]) -> str:
+    return "\n".join([title, header, *lines]) if lines else ""
+
+
 def _format_tables(
     ent_rows: list[dict], rel_rows: list[dict], rep_rows: list[dict] | None = None
 ) -> str:
-    parts = []
-    if rep_rows:
-        lines = ["Reports\nid|title|summary"] + [
-            f"{r['community_id']}|{r['title']}|{r['summary']}" for r in rep_rows
-        ]
-        parts.append("\n".join(lines))
-    if ent_rows:
-        lines = ["Entities\nid|entity|description"] + [
-            f"{e['entity_id']}|{e['name']}|{e['description']}" for e in ent_rows
-        ]
-        parts.append("\n".join(lines))
-    if rel_rows:
-        lines = ["Relationships\nid|source|target|description"] + [
-            f"{r['rel_id']}|{r['source']}|{r['target']}|{r['description']}" for r in rel_rows
-        ]
-        parts.append("\n".join(lines))
-    return "\n\n".join(parts)
+    blocks = [
+        _table(
+            "Reports",
+            "id|title|summary",
+            [f"{r['community_id']}|{r['title']}|{r['summary']}" for r in rep_rows or []],
+        ),
+        _table(
+            "Entities",
+            "id|entity|description",
+            [f"{e['entity_id']}|{e['name']}|{e['description']}" for e in ent_rows],
+        ),
+        _table(
+            "Relationships",
+            "id|source|target|description",
+            [f"{r['rel_id']}|{r['source']}|{r['target']}|{r['description']}" for r in rel_rows],
+        ),
+    ]
+    return "\n\n".join(b for b in blocks if b)
 
 
 def _element_context(
-    nodes: set[str],
-    ent_map: dict[str, dict],
-    rel_list: list[dict],
-    budget: int | None = None,
+    nodes: set[str], ent_map: dict[str, dict], rel_list: list[dict], budget: int | None = None
 ) -> str:
-    edges = [r for r in rel_list if r["source"] in nodes and r["target"] in nodes]
-    edges.sort(
+    edges = sorted(
+        (r for r in rel_list if r["source"] in nodes and r["target"] in nodes),
         key=lambda r: ent_map[r["source"]]["degree"] + ent_map[r["target"]]["degree"],
         reverse=True,
     )
-
     seen_e, ent_rows, rel_rows, used = set(), [], [], 0
     for r in edges:
         add_e = [ent_map[n] for n in (r["source"], r["target"]) if n not in seen_e]
@@ -91,17 +93,15 @@ def _element_context(
         rel_rows.append(r)
         used += cost
 
-    leftovers = sorted(
+    for n in sorted(
         (n for n in nodes if n not in seen_e), key=lambda n: ent_map[n]["degree"], reverse=True
-    )
-    for n in leftovers:
+    ):
         e = ent_map[n]
         cost = n_tokens(f"{e['entity_id']}|{e['name']}|{e['description']}")
         if budget and ent_rows and used + cost > budget:
             break
         ent_rows.append(e)
         used += cost
-
     return _format_tables(ent_rows, rel_rows)
 
 
@@ -114,9 +114,8 @@ def _build_context(
     budget: int,
 ) -> str:
     nodes = set(comm["entity_ids"])
-    full = _element_context(nodes, ent_map, rel_list, budget=None)
     children = children_map.get(comm["community_id"], [])
-    if n_tokens(full) <= budget or not children:
+    if not children or n_tokens(_element_context(nodes, ent_map, rel_list)) <= budget:
         return _element_context(nodes, ent_map, rel_list, budget=budget)
 
     ranked = sorted(
@@ -130,15 +129,16 @@ def _build_context(
             continue
         replaced.update(ch["entity_ids"])
         rep_rows.append(reports_by_cid[ch["community_id"]])
-        rem_ctx = _element_context(nodes - replaced, ent_map, rel_list, budget=None)
         rep_ctx = _format_tables([], [], rep_rows)
+        rem_ctx = _element_context(nodes - replaced, ent_map, rel_list)
         combined = f"{rep_ctx}\n\n{rem_ctx}".strip()
         if n_tokens(combined) <= budget:
             return combined
 
     rep_ctx = _format_tables([], [], rep_rows)
-    rem_budget = max(200, budget - n_tokens(rep_ctx))
-    rem_ctx = _element_context(nodes - replaced, ent_map, rel_list, budget=rem_budget)
+    rem_ctx = _element_context(
+        nodes - replaced, ent_map, rel_list, budget=max(200, budget - n_tokens(rep_ctx))
+    )
     return f"{rep_ctx}\n\n{rem_ctx}".strip()
 
 
@@ -162,20 +162,14 @@ def _fallback_report(nodes: list[str], ent_map: dict[str, dict]) -> CommunityRep
 
 
 def _generate_one(
-    comm: dict,
-    context: str,
-    tmpl: str,
-    llm: CachedLLM,
-    ent_map: dict[str, dict],
-    ver: str,
+    comm: dict, context: str, tmpl: str, llm: CachedLLM, ent_map: dict[str, dict], ver: str
 ) -> dict:
     msgs = [{"role": "user", "content": tmpl.format(context=context)}]
-    fallback = False
-    rep = None
+    rep, fallback = None, False
     for attempt in range(2):
         raw = llm.chat(msgs, json_mode=True, prompt_version=ver)
         try:
-            rep = CommunityReport.model_validate_json(_strip_fences(raw))
+            rep = CommunityReport.model_validate_json(strip_fences(raw))
             break
         except (ValidationError, json.JSONDecodeError) as exc:
             if attempt == 0:
@@ -188,9 +182,9 @@ def _generate_one(
                         },
                     ]
                 )
+
     if rep is None:
-        rep = _fallback_report(list(comm["entity_ids"]), ent_map)
-        fallback = True
+        rep, fallback = _fallback_report(list(comm["entity_ids"]), ent_map), True
 
     text = render_report(rep)
     return {
@@ -213,19 +207,8 @@ def generate_reports(
     rels = pd.read_parquet(run_dir / "relationships.parquet").to_dict("records")
     comms = pd.read_parquet(run_dir / "communities.parquet").to_dict("records")
 
-    cols = [
-        "community_id",
-        "level",
-        "title",
-        "summary",
-        "rating",
-        "findings_json",
-        "text",
-        "n_tokens",
-        "fallback",
-    ]
     if not comms:
-        df = pd.DataFrame(columns=cols)
+        df = pd.DataFrame(columns=_COLS)
         df.to_parquet(run_dir / "community_reports.parquet", index=False)
         write_done(run_dir, "report", n_reports=0, n_fallbacks=0, levels={}, llm=llm.stats)
         return df, {"n_reports": 0, "n_fallbacks": 0}
@@ -237,21 +220,15 @@ def generate_reports(
             children_map[int(c["parent_id"])].append(c)
 
     out_path = run_dir / "reports.jsonl"
-    done_rows: dict[int, dict] = {}
-    if out_path.exists():
-        for line in out_path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                row = json.loads(line)
-                done_rows[int(row["community_id"])] = row
+    done_rows = {int(r["community_id"]): r for r in load_jsonl(out_path)}
 
     ver = cfg.extraction.prompt_version
-    tmpl = (_PROMPTS / f"community_report_{ver}.txt").read_text(encoding="utf-8")
+    tmpl = load_prompt(f"community_report_{ver}.txt")
     budget = int(cfg.reports.context_tokens * 0.9)
-    max_level = max(int(c["level"]) for c in comms)
     batch_size = max(1, cfg.llm.concurrency * 4)
 
     with out_path.open("a", encoding="utf-8") as fout:
-        for lvl in range(max_level, -1, -1):
+        for lvl in range(max(int(c["level"]) for c in comms), -1, -1):
             todo = [
                 c
                 for c in comms
@@ -275,15 +252,56 @@ def generate_reports(
                 fout.flush()
 
     df = (
-        pd.DataFrame(list(done_rows.values()), columns=cols)
+        pd.DataFrame(list(done_rows.values()), columns=_COLS)
         .sort_values(["level", "community_id"])
         .reset_index(drop=True)
     )
     df.to_parquet(run_dir / "community_reports.parquet", index=False)
-    n_fallbacks = int(df["fallback"].sum())
     levels = {
         f"C{int(lvl)}": int(cnt) for lvl, cnt in df["level"].value_counts().sort_index().items()
     }
-    stats = {"n_reports": len(df), "n_fallbacks": n_fallbacks, "levels": levels, "llm": llm.stats}
+    stats = {
+        "n_reports": len(df),
+        "n_fallbacks": int(df["fallback"].sum()),
+        "levels": levels,
+        "llm": llm.stats,
+    }
     write_done(run_dir, "report", **stats)
     return df, stats
+
+
+def inspect_reports(run_dir: Path, report_ids: list[int]) -> list[dict]:
+    reps = pd.read_parquet(run_dir / "community_reports.parquet").set_index("community_id")
+    comms = pd.read_parquet(run_dir / "communities.parquet").set_index("community_id")
+    ents = pd.read_parquet(run_dir / "entities.parquet").set_index("name")
+    units = pd.read_parquet(run_dir / "text_units.parquet").set_index("chunk_id")
+
+    out = []
+    for cid in report_ids:
+        if cid not in reps.index:
+            continue
+        r = reps.loc[cid]
+        names = list(comms.loc[cid]["entity_ids"]) if cid in comms.index else []
+        ent_rows, chunk_ids = [], set()
+        for n in names:
+            if n in ents.index:
+                row = ents.loc[n]
+                chunk_ids.update(list(row["chunk_ids"]))
+                ent_rows.append({"name": n, "type": row["type"], "degree": int(row["degree"])})
+        chunks = [
+            {"chunk_id": k, "doc_id": units.loc[k]["doc_id"], "text": units.loc[k]["text"]}
+            for k in sorted(chunk_ids)
+            if k in units.index
+        ]
+        out.append(
+            {
+                "community_id": int(cid),
+                "level": int(r["level"]),
+                "title": r["title"],
+                "rating": float(r["rating"]),
+                "text": r["text"],
+                "entities": ent_rows,
+                "chunks": chunks,
+            }
+        )
+    return out

@@ -1,7 +1,9 @@
 """CLI entry point for graphrag."""
 
+import re
 from pathlib import Path
 
+import pandas as pd
 import typer
 
 from graphrag.chunking import chunk_corpus, ingest_corpus
@@ -11,7 +13,8 @@ from graphrag.extract import run_extraction
 from graphrag.graph import build_graph
 from graphrag.index import run_index
 from graphrag.llm import CachedLLM
-from graphrag.reports import generate_reports
+from graphrag.query.global_search import global_search
+from graphrag.reports import generate_reports, inspect_reports
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -92,6 +95,48 @@ def index(
         f"Indexed {s['graph']['n_nodes']} nodes, {s['graph']['n_edges']} edges, "
         f"{s['reports']['n_reports']} reports -> {run}"
     )
+
+
+@app.command()
+def query(
+    run: Path,
+    question: str,
+    mode: str = "global",
+    level: int | None = None,
+    config: Path | None = None,
+    fmt: str = "multiple paragraphs",
+) -> None:
+    if mode != "global":
+        raise typer.BadParameter(f"Unsupported mode: {mode} (use 'global').")
+    cfg, llm = _llm(run, config)
+    reports = pd.read_parquet(run / "community_reports.parquet")
+    res = global_search(question, reports, llm, cfg, level=level, fmt=fmt)
+    typer.echo(res["answer"])
+    typer.echo(
+        f"\n[level=C{res['level']}, reports={res['n_reports']}, "
+        f"map_calls={res['n_map_calls']}, kept={res['n_kept']}, "
+        f"calls={res['llm']['calls']}, tok_in={res['llm']['tok_in']}, tok_out={res['llm']['tok_out']}]"
+    )
+
+
+@app.command()
+def inspect(run: Path, ref: str) -> None:
+    ids = [int(x) for x in re.findall(r"\d+", ref)]
+    items = inspect_reports(run, ids)
+    if not items:
+        typer.echo(f"No reports matched: {ref}")
+        return
+    for item in items:
+        typer.echo(
+            f"=== Report {item['community_id']} (C{item['level']}, rating={item['rating']}) ==="
+        )
+        typer.echo(item["text"])
+        ents = ", ".join(f"{e['name']} ({e['type']})" for e in item["entities"])
+        typer.echo(f"\nEntities: {ents}")
+        for ch in item["chunks"]:
+            preview = ch["text"].replace("\n", " ")[:180]
+            typer.echo(f"- [{ch['chunk_id']}] {preview}...")
+        typer.echo("")
 
 
 if __name__ == "__main__":

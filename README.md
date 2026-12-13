@@ -10,7 +10,8 @@ From-scratch reimplementation and evaluation of **GraphRAG** (Edge et al., arXiv
 - **Entity & relationship extraction:** Validated JSON/tuple extraction with gleaning rounds, name normalization, dangling-edge filtering, and resumable checkpoints.
 - **Knowledge graph & clustering:** Entity/edge aggregation, LLM description summarization, GraphML export, and hierarchical Leiden communities across levels.
 - **Community reports:** Bottom-up degree-prioritized community summaries (`Parquet`) with token-budgeted sub-report substitution and fallback handling.
-- **CLI, scripts & tests:** `graphrag` CLI (`ingest`, `chunk`, `extract`, `graph`, `cluster`, `report`, `index`), corpus prep scripts (`scripts/`), `pytest` suite, and `Dockerfile`.
+- **Global search & provenance:** Map-reduce QA over community reports (`global_search`) with helpfulness scoring, and `inspect` tracing `[Data: Reports (...)]` back to entities and source chunks.
+- **CLI, scripts & tests:** `graphrag` CLI (`ingest`, `chunk`, `extract`, `graph`, `cluster`, `report`, `index`, `query`, `inspect`), corpus prep scripts (`scripts/`), `pytest` suite, and `Dockerfile`.
 
 ## Quickstart
 
@@ -24,7 +25,7 @@ python build.py
 
 - Drop files into `data/raw/` (nested folders supported). Supported formats: `.txt`, `.md`, `.json`, or `.jsonl` (JSON records should contain a `"text"` or `"body"` field).
 
-**3. Run pipeline** *(auto-builds if needed and runs full indexing `ingest → chunk → extract → graph → cluster → report` into `runs/demo/`):*
+**3. Run pipeline** *(auto-builds if needed and runs indexing + a global query into `runs/demo/`):*
 
 ```bash
 python run.py
@@ -36,6 +37,8 @@ python run.py
 ```bash
 python run.py ingest path/to/corpus runs/my_run
 python run.py chunk runs/my_run --size 600 --overlap 100
+python run.py query runs/my_run "What are the main themes?" --level 0
+python run.py inspect runs/my_run "[Data: Reports (0)]"
 
 docker build -t graphrag . && docker run --rm graphrag
 ```

@@ -33,7 +33,7 @@ def chunk_text(text: str, size: int = 600, overlap: int = 100) -> list[dict]:
     return out
 
 
-def _read_records(path: Path) -> list[dict[str, str]]:
+def read_records(path: Path) -> list[dict[str, str]]:
     if path.suffix not in {".txt", ".md", ".json", ".jsonl"}:
         return []
     text = path.read_text(encoding="utf-8")
@@ -64,7 +64,7 @@ def ingest_corpus(input_path: Path, out_dir: Path) -> pd.DataFrame:
     )
     rows = []
     for fp in files:
-        for rec in _read_records(fp):
+        for rec in read_records(fp):
             if body := normalize_text(rec["text"]):
                 rows.append({**rec, "text": body})
     if not rows:

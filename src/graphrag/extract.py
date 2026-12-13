@@ -1,7 +1,6 @@
 """Resumable LLM extraction of entities and relationships with gleaning."""
 
 import json
-import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,10 +8,9 @@ from types import SimpleNamespace
 import pandas as pd
 from pydantic import BaseModel, Field, ValidationError
 
-from graphrag.config import write_done
-from graphrag.llm import CachedLLM
+from graphrag.config import load_jsonl, load_prompt, write_done
+from graphrag.llm import CachedLLM, strip_fences
 
-_PROMPTS = Path(__file__).parent / "prompts"
 _DEMO_TEXT = "Acme Corp CEO Jane Doe met with Globex in Berlin."
 _DEMO_JSON = json.dumps(
     {
@@ -70,14 +68,6 @@ def normalize_name(name: str) -> str:
     return " ".join(name.strip().strip("\"'").split()).upper()
 
 
-def _strip_fences(text: str) -> str:
-    s = text.strip()
-    if s.startswith("```"):
-        s = re.sub(r"^```[a-zA-Z]*\n?", "", s)
-        s = re.sub(r"\n?```$", "", s.strip())
-    return s.strip()
-
-
 def _parse_tuples(raw: str) -> Extraction | None:
     text = raw.replace("<|COMPLETE|>", "").strip()
     ents, rels = [], []
@@ -124,7 +114,7 @@ def _normalize_and_filter(ext: Extraction, drop_dangling: bool) -> tuple[Extract
 def parse_extraction(
     raw: str, fmt: str = "json", drop_dangling: bool = True
 ) -> tuple[Extraction | None, int]:
-    cleaned = _strip_fences(raw)
+    cleaned = strip_fences(raw)
     try:
         if fmt == "json":
             ext = Extraction.model_validate_json(cleaned)
@@ -139,10 +129,6 @@ def parse_extraction(
     return _normalize_and_filter(ext, drop_dangling)
 
 
-def _prompt(name: str) -> str:
-    return (_PROMPTS / name).read_text(encoding="utf-8")
-
-
 def _ask(llm: CachedLLM, msgs: list[dict], content: str, json_mode: bool, ver: str) -> str:
     msgs.append({"role": "user", "content": content})
     reply = llm.chat(msgs, json_mode=json_mode, prompt_version=ver)
@@ -152,7 +138,7 @@ def _ask(llm: CachedLLM, msgs: list[dict], content: str, json_mode: bool, ver: s
 
 def _is_missed(raw: str) -> bool:
     try:
-        return bool(json.loads(_strip_fences(raw)).get("missed", False))
+        return bool(json.loads(strip_fences(raw)).get("missed", False))
     except (json.JSONDecodeError, AttributeError):
         return False
 
@@ -160,7 +146,7 @@ def _is_missed(raw: str) -> bool:
 def extract_chunk(llm: CachedLLM, text: str, cfg: SimpleNamespace) -> tuple[Extraction | None, int]:
     ex = cfg.extraction
     fmt, ver, json_mode = ex.format, ex.prompt_version, ex.format == "json"
-    tmpl = _prompt(f"extract_{fmt}_{ver}.txt")
+    tmpl = load_prompt(f"extract_{fmt}_{ver}.txt")
     types = ", ".join(ex.entity_types)
 
     msgs: list[dict] = []
@@ -178,7 +164,7 @@ def extract_chunk(llm: CachedLLM, text: str, cfg: SimpleNamespace) -> tuple[Extr
         if result is None:
             return None, 0
 
-    check_q, more_q = _prompt(f"glean_check_{ver}.txt"), _prompt(f"glean_more_{ver}.txt")
+    check_q, more_q = load_prompt(f"glean_check_{ver}.txt"), load_prompt(f"glean_more_{ver}.txt")
     for _ in range(ex.max_gleanings):
         if not _is_missed(_ask(llm, msgs, check_q, True, ver)):
             break
@@ -190,14 +176,6 @@ def extract_chunk(llm: CachedLLM, text: str, cfg: SimpleNamespace) -> tuple[Extr
             result.relationships.extend(extra.relationships)
 
     return _normalize_and_filter(result, ex.drop_dangling_relationships)
-
-
-def _load_jsonl(path: Path) -> list[dict]:
-    if not path.exists():
-        return []
-    return [
-        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
-    ]
 
 
 def _write_raw_parquets(run_dir: Path, records: list[dict]) -> tuple[int, int]:
@@ -222,7 +200,7 @@ def run_extraction(
     units = pd.read_parquet(run_dir / "text_units.parquet")
     out_path, err_path = run_dir / "extractions.jsonl", run_dir / "errors.jsonl"
 
-    done = {r["chunk_id"] for r in _load_jsonl(out_path)}
+    done = {r["chunk_id"] for r in load_jsonl(out_path)}
     todo = [u for u in units.to_dict("records") if u["chunk_id"] not in done][:limit]
 
     batch_size = max(1, cfg.llm.concurrency * 4)
@@ -247,7 +225,7 @@ def run_extraction(
             fout.flush()
             ferr.flush()
 
-    records = _load_jsonl(out_path)
+    records = load_jsonl(out_path)
     n_ok = sum(1 for r in records if r["ok"])
     n_fail = len(records) - n_ok
     n_ents, n_rels = _write_raw_parquets(run_dir, records)

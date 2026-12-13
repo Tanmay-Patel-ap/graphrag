@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from graphrag.chunking import _read_records
+from graphrag.chunking import read_records
 from graphrag.tokens import n_tokens
 
 
@@ -17,7 +17,7 @@ def main() -> None:
         files = (
             [target] if target.is_file() else sorted(p for p in target.rglob("*") if p.is_file())
         )
-        texts = [r["text"] for fp in files for r in _read_records(fp) if r["text"].strip()]
+        texts = [r["text"] for fp in files for r in read_records(fp) if r["text"].strip()]
     counts = [n_tokens(t) for t in texts]
     total = sum(counts)
     mean = total / len(counts) if counts else 0

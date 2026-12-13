@@ -29,6 +29,21 @@ def load_config(
     return _ns(data)
 
 
+_PROMPTS = Path(__file__).parent / "prompts"
+
+
+def load_prompt(name: str) -> str:
+    return (_PROMPTS / name).read_text(encoding="utf-8")
+
+
+def load_jsonl(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
+
+
 def write_done(run_dir: Path, stage: str, **counts: Any) -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / f"{stage}.done").write_text(json.dumps(counts, indent=2), encoding="utf-8")
