@@ -14,6 +14,8 @@ llm:
 embedding:
   model: BAAI/bge-small-en-v1.5
   device: cpu
+  batch_size: 64
+  query_prefix: "Represent this sentence for searching relevant passages: "
 
 chunking:
   size: 600
@@ -44,3 +46,19 @@ query:
   context_tokens: 8000
   level: 1
   map_concurrency: 1
+  ss_top_k: 200
+
+eval:
+  personas: 5
+  tasks: 5
+  questions_per_task: 5
+  dedup_threshold: 0.9
+  dev_size: 20
+  replicates: 3
+  combined_judge: true
+  target_format: "multiple paragraphs (~400 words)"
+  claim_dedup_threshold: 0.95
+  rouge_thresholds: [0.5, 0.6, 0.7, 0.8]
+  bootstrap_samples: 10000
+  alpha: 0.05
+  audit_sample_size: 30

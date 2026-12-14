@@ -5,14 +5,23 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.coverage
+htmlcov/
 build/
 dist/
 *.env
 .env
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
 
 data/
 docs/
 documentation/
 *.pdf
 runs/
+results/
 .cache/

@@ -32,6 +32,13 @@ class CachedLLM:
         client: Any = None,
         log_path: str | Path | None = None,
     ) -> None:
+        if client is None:
+            try:
+                import truststore
+
+                truststore.inject_into_ssl()
+            except ImportError:
+                pass
         self.client = client or OpenAI(base_url=base_url, api_key=api_key)
         self.model = model
         self.temperature = temperature

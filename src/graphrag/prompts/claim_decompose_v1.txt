@@ -1,0 +1,9 @@
+Decompose each sentence below into simple, self-contained atomic factual claims.
+Resolve all pronouns and ambiguous references so each claim stands alone, with one fact per claim.
+Remove citation markers like [Data: ...] from the claim text.
+
+Sentences:
+{sentences}
+
+Return ONLY valid JSON:
+{{"claims": ["atomic claim 1", "atomic claim 2"]}}

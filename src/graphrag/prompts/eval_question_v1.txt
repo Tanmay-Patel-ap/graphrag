@@ -1,0 +1,7 @@
+Corpus description: {desc}
+User persona: {persona}
+Task: {task}
+
+Write {m} high-level questions that require understanding the ENTIRE corpus and do NOT require retrieving specific low-level facts.
+Return ONLY valid JSON:
+{{"items": ["question 1", "question 2"]}}

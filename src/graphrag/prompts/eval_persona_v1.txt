@@ -1,0 +1,5 @@
+Corpus description: {desc}
+
+Describe {k} distinct potential users of a system that answers questions about this corpus.
+Return ONLY valid JSON:
+{{"items": ["persona 1", "persona 2"]}}

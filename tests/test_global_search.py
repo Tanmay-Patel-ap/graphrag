@@ -1,28 +1,11 @@
 import json
-from types import SimpleNamespace
 
 import pandas as pd
 
 from graphrag.config import load_config
 from graphrag.index import run_index
-from graphrag.llm import CachedLLM
 from graphrag.query.global_search import global_search, pack_texts
 from graphrag.reports import inspect_reports
-
-
-class MockClient:
-    def __init__(self, fn):
-        self.calls = 0
-        self.fn = fn
-        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
-
-    def _create(self, **kwargs):
-        self.calls += 1
-        text = self.fn(kwargs["messages"], self.calls)
-        return SimpleNamespace(
-            choices=[SimpleNamespace(message=SimpleNamespace(content=text))],
-            usage=SimpleNamespace(prompt_tokens=25, completion_tokens=15),
-        )
 
 
 def test_pack_texts_respects_budget():
@@ -32,7 +15,7 @@ def test_pack_texts_respects_budget():
     assert pack_texts(["oversized " * 50], budget=10) == [["oversized " * 50]]
 
 
-def test_global_search_map_filter_sort_reduce(tmp_path):
+def test_global_search_map_filter_sort_reduce(make_llm):
     reports = [
         {"community_id": 0, "level": 0, "text": "# Alpha\n" + ("topic alpha " * 35)},
         {"community_id": 1, "level": 0, "text": "# Beta\n" + ("topic beta " * 35)},
@@ -52,9 +35,7 @@ def test_global_search_map_filter_sort_reduce(tmp_path):
             return json.dumps({"answer": "Beta detail [Data: Reports (1)].", "score": 40})
         return json.dumps({"answer": "Gamma key point [Data: Reports (2)].", "score": 90})
 
-    llm = CachedLLM(
-        "http://fake/v1", "none", "mock", tmp_path / "cache", client=MockClient(handler)
-    )
+    llm, _ = make_llm(handler)
     cfg = load_config()
     cfg.query.level = 0
     cfg.query.context_tokens = 120  # forces 1 report per map batch
@@ -67,10 +48,9 @@ def test_global_search_map_filter_sort_reduce(tmp_path):
     assert reduce_inputs[0].index("Gamma key point") < reduce_inputs[0].index("Beta detail")
 
 
-def test_global_search_all_zero_scores_skips_reduce(tmp_path):
+def test_global_search_all_zero_scores_skips_reduce(make_llm):
     reports = [{"community_id": 0, "level": 0, "text": "Unrelated topic."}]
-    client = MockClient(lambda _m, _c: json.dumps({"answer": "None", "score": 0}))
-    llm = CachedLLM("http://fake/v1", "none", "mock", tmp_path / "cache", client=client)
+    llm, client = make_llm(lambda _m, _c: json.dumps({"answer": "None", "score": 0}))
     cfg = load_config()
     cfg.query.level = 0
 
@@ -80,7 +60,7 @@ def test_global_search_all_zero_scores_skips_reduce(tmp_path):
     assert "Insufficient information" in res["answer"]
 
 
-def test_global_search_missing_score_key_recovers(tmp_path):
+def test_global_search_missing_score_key_recovers(make_llm):
     reports = [{"community_id": 0, "level": 0, "text": "Alpha news."}]
 
     def handler(msgs, _c):
@@ -88,9 +68,7 @@ def test_global_search_missing_score_key_recovers(tmp_path):
             return "Alpha summary [Data: Reports (0)]."
         return json.dumps({"answer": "Alpha covers news. The overall score is 75."})
 
-    llm = CachedLLM(
-        "http://fake/v1", "none", "mock", tmp_path / "cache", client=MockClient(handler)
-    )
+    llm, _ = make_llm(handler)
     cfg = load_config()
     cfg.query.level = 0
     res = global_search("Themes?", reports, llm, cfg)
@@ -98,7 +76,7 @@ def test_global_search_missing_score_key_recovers(tmp_path):
     assert "Alpha summary" in res["answer"]
 
 
-def test_e2e_mock_index_global_search_and_inspect(tmp_path):
+def test_e2e_mock_index_global_search_and_inspect(tmp_path, make_llm):
     corpus = tmp_path / "toy.txt"
     corpus.write_text(
         "Paragraph one: Alice founded LabX in London.\n\n"
@@ -143,9 +121,7 @@ def test_e2e_mock_index_global_search_and_inspect(tmp_path):
             }
         )
 
-    llm = CachedLLM(
-        "http://fake/v1", "none", "mock", tmp_path / "cache", client=MockClient(handler)
-    )
+    llm, _ = make_llm(handler)
     cfg = load_config()
     run_dir = tmp_path / "run"
 

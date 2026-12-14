@@ -1,0 +1,6 @@
+Corpus description: {desc}
+User persona: {persona}
+
+List {n} distinct tasks this user would use the system for.
+Return ONLY valid JSON:
+{{"items": ["task 1", "task 2"]}}

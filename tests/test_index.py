@@ -1,5 +1,4 @@
 import json
-from types import SimpleNamespace
 
 import networkx as nx
 import pandas as pd
@@ -8,23 +7,7 @@ from graphrag.communities import cluster_run, detect_communities
 from graphrag.config import load_config
 from graphrag.graph import build_graph
 from graphrag.index import run_index
-from graphrag.llm import CachedLLM
 from graphrag.reports import generate_reports
-
-
-class MockClient:
-    def __init__(self, fn):
-        self.calls = 0
-        self.fn = fn
-        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
-
-    def _create(self, **kwargs):
-        self.calls += 1
-        text = self.fn(kwargs["messages"], self.calls)
-        return SimpleNamespace(
-            choices=[SimpleNamespace(message=SimpleNamespace(content=text))],
-            usage=SimpleNamespace(prompt_tokens=30, completion_tokens=20),
-        )
 
 
 def _valid_report(title="Community Report"):
@@ -39,7 +22,7 @@ def _valid_report(title="Community Report"):
     )
 
 
-def test_build_graph_aggregates_and_summarizes(tmp_path):
+def test_build_graph_aggregates_and_summarizes(tmp_path, make_llm):
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     pd.DataFrame(
@@ -81,8 +64,7 @@ def test_build_graph_aggregates_and_summarizes(tmp_path):
         ]
     ).to_parquet(run_dir / "raw_relationships.parquet", index=False)
 
-    client = MockClient(lambda _m, _c: "Combined summary.")
-    llm = CachedLLM("http://fake/v1", "none", "mock", tmp_path / "cache", client=client)
+    llm, _ = make_llm(lambda _m, _c: "Combined summary.")
     cfg = load_config()
     G, stats = build_graph(run_dir, llm, cfg)
 
@@ -118,7 +100,7 @@ def test_detect_communities_partition_invariants():
         assert set(flat) == all_nodes
 
 
-def test_generate_reports_bottom_up_and_fallback(tmp_path):
+def test_generate_reports_bottom_up_and_fallback(tmp_path, make_llm):
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     pd.DataFrame(
@@ -146,12 +128,8 @@ def test_generate_reports_bottom_up_and_fallback(tmp_path):
     build_graph(run_dir, None, cfg)
     cluster_run(run_dir, cfg)
 
-    # First community fails twice -> triggers fallback; all others succeed.
-    def handler(_m, call_idx):
-        return "bad json" if call_idx <= 2 else _valid_report(f"Report {call_idx}")
-
-    llm = CachedLLM(
-        "http://fake/v1", "none", "mock", tmp_path / "cache", client=MockClient(handler)
+    llm, _ = make_llm(
+        lambda _m, call_idx: "bad json" if call_idx <= 2 else _valid_report(f"Report {call_idx}")
     )
     df, stats = generate_reports(run_dir, llm, cfg)
 
@@ -161,7 +139,7 @@ def test_generate_reports_bottom_up_and_fallback(tmp_path):
     assert (run_dir / "report.done").exists()
 
 
-def test_full_index_pipeline_mock_llm(tmp_path):
+def test_full_index_pipeline_mock_llm(tmp_path, make_llm):
     corpus = tmp_path / "doc.txt"
     corpus.write_text(
         "Alice leads LabX in London. Bob collaborates with Alice at LabX. "
@@ -191,9 +169,7 @@ def test_full_index_pipeline_mock_llm(tmp_path):
             }
         )
 
-    llm = CachedLLM(
-        "http://fake/v1", "none", "mock", tmp_path / "cache", client=MockClient(handler)
-    )
+    llm, _ = make_llm(handler)
     cfg = load_config()
     cfg.extraction.max_gleanings = 1
     run_dir = tmp_path / "run"

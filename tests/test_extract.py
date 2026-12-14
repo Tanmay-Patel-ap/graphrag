@@ -1,26 +1,9 @@
 import json
-from types import SimpleNamespace
 
 import pandas as pd
 
 from graphrag.config import load_config
 from graphrag.extract import extract_chunk, parse_extraction, run_extraction
-from graphrag.llm import CachedLLM
-
-
-class ScriptedClient:
-    def __init__(self, handler):
-        self.calls = 0
-        self.handler = handler
-        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
-
-    def _create(self, **kwargs):
-        self.calls += 1
-        text = self.handler(kwargs["messages"], self.calls)
-        return SimpleNamespace(
-            choices=[SimpleNamespace(message=SimpleNamespace(content=text))],
-            usage=SimpleNamespace(prompt_tokens=20, completion_tokens=10),
-        )
 
 
 def test_parse_json_normalizes_and_drops_dangling():
@@ -59,7 +42,7 @@ def test_parse_tuples_format():
     assert dropped == 0
 
 
-def test_extract_chunk_retry_and_gleaning(tmp_path):
+def test_extract_chunk_retry_and_gleaning(make_llm):
     replies = [
         "not json",
         json.dumps(
@@ -80,8 +63,7 @@ def test_extract_chunk_retry_and_gleaning(tmp_path):
         '{"missed": false}',
     ]
     it = iter(replies)
-    client = ScriptedClient(lambda _m, _c: next(it))
-    llm = CachedLLM("http://fake/v1", "none", "mock-3b", tmp_path / "cache", client=client)
+    llm, client = make_llm(lambda _m, _c: next(it), model="mock-3b")
 
     cfg = load_config()
     cfg.extraction.max_gleanings = 2
@@ -94,7 +76,7 @@ def test_extract_chunk_retry_and_gleaning(tmp_path):
     assert client.calls == 5
 
 
-def test_run_extraction_resumable_and_errors(tmp_path):
+def test_run_extraction_resumable_and_errors(tmp_path, make_llm):
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     pd.DataFrame(
@@ -135,8 +117,7 @@ def test_run_extraction_resumable_and_errors(tmp_path):
             }
         )
 
-    client = ScriptedClient(handler)
-    llm = CachedLLM("http://fake/v1", "none", "mock-3b", tmp_path / "cache", client=client)
+    llm, client = make_llm(handler, model="mock-3b")
     cfg = load_config()
     cfg.extraction.max_gleanings = 0
 

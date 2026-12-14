@@ -42,38 +42,26 @@ def _parse_map(raw: str) -> dict | None:
         return None
 
 
-def _result(answer: str, lvl: int, n_reports: int, n_map: int, n_kept: int, llm: CachedLLM) -> dict:
-    return {
-        "answer": answer,
-        "level": lvl,
-        "n_reports": n_reports,
-        "n_map_calls": n_map,
-        "n_kept": n_kept,
-        "llm": llm.stats,
-    }
-
-
-def global_search(
+def map_reduce_search(
     question: str,
-    reports: pd.DataFrame | list[dict],
+    items: list[str],
     llm: CachedLLM,
     cfg: SimpleNamespace,
-    level: int | None = None,
+    map_prompt_name: str,
+    reduce_prompt_name: str,
     fmt: str = "multiple paragraphs",
+    empty_msg: str = "Insufficient information in the indexed corpus to answer this question.",
 ) -> dict:
-    lvl = cfg.query.level if level is None else level
-    rows = reports.to_dict("records") if isinstance(reports, pd.DataFrame) else list(reports)
-    selected = [r for r in rows if int(r["level"]) == lvl]
-    if not selected:
-        return _result(f"No community reports found at level C{lvl}.", lvl, 0, 0, 0, llm)
+    if not items:
+        return {"answer": empty_msg, "n_items": 0, "n_map_calls": 0, "n_kept": 0, "llm": llm.stats}
 
-    formatted = [f"[Report {r['community_id']}]\n{r['text']}" for r in selected]
-    random.Random(cfg.run.seed).shuffle(formatted)
+    shuffled = list(items)
+    random.Random(cfg.run.seed).shuffle(shuffled)
 
     budget = int(cfg.query.context_tokens * 0.9)
-    batches = pack_texts(formatted, budget)
+    batches = pack_texts(shuffled, budget)
     ver = cfg.extraction.prompt_version
-    map_tmpl = load_prompt(f"map_{ver}.txt")
+    map_tmpl = load_prompt(map_prompt_name)
     jobs = [
         (
             [
@@ -94,19 +82,67 @@ def global_search(
     ]
     partials.sort(key=lambda p: p["score"], reverse=True)
     if not partials:
-        return _result(
-            "Insufficient information in the indexed reports to answer this question.",
-            lvl,
-            len(selected),
-            len(batches),
-            0,
-            llm,
-        )
+        return {
+            "answer": empty_msg,
+            "n_items": len(items),
+            "n_map_calls": len(batches),
+            "n_kept": 0,
+            "llm": llm.stats,
+        }
 
     kept = pack_texts([p["answer"] for p in partials], budget)[0]
-    red_tmpl = load_prompt(f"reduce_{ver}.txt")
+    red_tmpl = load_prompt(reduce_prompt_name)
     reduce_prompt = red_tmpl.format(question=question, fmt=fmt, answers="\n\n".join(kept))
     answer = llm.chat(
         [{"role": "user", "content": reduce_prompt}], json_mode=False, prompt_version=ver
     ).strip()
-    return _result(answer, lvl, len(selected), len(batches), len(kept), llm)
+    return {
+        "answer": answer,
+        "n_items": len(items),
+        "n_map_calls": len(batches),
+        "n_kept": len(kept),
+        "llm": llm.stats,
+    }
+
+
+def global_search(
+    question: str,
+    reports: pd.DataFrame | list[dict],
+    llm: CachedLLM,
+    cfg: SimpleNamespace,
+    level: int | None = None,
+    fmt: str = "multiple paragraphs",
+) -> dict:
+    lvl = cfg.query.level if level is None else level
+    rows = reports.to_dict("records") if isinstance(reports, pd.DataFrame) else list(reports)
+    selected = [r for r in rows if int(r["level"]) == lvl]
+    if not selected:
+        return {
+            "answer": f"No community reports found at level C{lvl}.",
+            "level": lvl,
+            "n_reports": 0,
+            "n_map_calls": 0,
+            "n_kept": 0,
+            "llm": llm.stats,
+        }
+
+    ver = cfg.extraction.prompt_version
+    formatted = [f"[Report {r['community_id']}]\n{r['text']}" for r in selected]
+    res = map_reduce_search(
+        question,
+        formatted,
+        llm,
+        cfg,
+        map_prompt_name=f"map_{ver}.txt",
+        reduce_prompt_name=f"reduce_{ver}.txt",
+        fmt=fmt,
+        empty_msg="Insufficient information in the indexed reports to answer this question.",
+    )
+    return {
+        "answer": res["answer"],
+        "level": lvl,
+        "n_reports": res["n_items"],
+        "n_map_calls": res["n_map_calls"],
+        "n_kept": res["n_kept"],
+        "llm": res["llm"],
+    }

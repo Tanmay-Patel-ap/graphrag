@@ -1,0 +1,8 @@
+Synthesize the analyst answers below into one comprehensive, well-structured response to the question.
+Remove irrelevant details, merge overlapping points, preserve citations like [Data: Sources (ids)], and do not invent facts.
+
+Question: {question}
+Target format: {fmt}
+
+Analyst answers (ordered most to least helpful):
+{answers}
